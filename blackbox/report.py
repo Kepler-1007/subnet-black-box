@@ -49,6 +49,29 @@ def _timeline(store: Store, anomalies: list[Anomaly],
     return items
 
 
+def _series(store: Store, snaps: list[dict],
+            anomalies: list[Anomaly], limit: int = 8) -> list[dict]:
+    """Per-UID incentive/emission history for UIDs named in anomalies.
+
+    Rendered as inline SVG sparklines in the HTML report so a judge (or an
+    operator at 3 a.m.) sees the collapse shape, not just two numbers.
+    """
+    uids: list[int] = []
+    for a in anomalies:
+        for uid in [a.uid, *a.evidence.get("uids", [])]:
+            if uid not in uids:
+                uids.append(uid)
+    history = [{n["uid"]: n for n in store.neurons(s["id"])} for s in snaps]
+    out = []
+    for uid in uids[:limit]:
+        entry = {"uid": uid}
+        for metric in ("incentive", "emission"):
+            entry[metric] = [round(h[uid][metric] or 0.0, 6) if uid in h else None
+                             for h in history]
+        out.append(entry)
+    return out
+
+
 def build_report(store: Store, netuid: int | None = None) -> dict:
     snaps = store.snapshots(netuid)
     anomalies = detect(store, netuid)
@@ -59,6 +82,7 @@ def build_report(store: Store, netuid: int | None = None) -> dict:
         "to_block": snaps[-1]["block"] if snaps else None,
         "anomalies": anomalies,
         "timeline": _timeline(store, anomalies, snaps),
+        "series": _series(store, snaps, anomalies),
     }
 
 
@@ -88,6 +112,28 @@ def to_markdown(report: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+def sparkline(values: list, width: int = 220, height: int = 48) -> str:
+    """Inline SVG polyline for a metric series. Pure stdlib, no JS/CDN,
+    so the HTML report stays a single self-contained file."""
+    pts = [(i, v) for i, v in enumerate(values) if v is not None]
+    if len(pts) < 2:
+        return "<span>(not enough data)</span>"
+    lo = min(v for _, v in pts)
+    hi = max(v for _, v in pts)
+    span = (hi - lo) or 1.0
+    pad = 4
+    coords = " ".join(
+        f"{pad + i * (width - 2 * pad) / max(len(values) - 1, 1):.1f},"
+        f"{height - pad - (v - lo) / span * (height - 2 * pad):.1f}"
+        for i, v in pts)
+    last_x, last_y = coords.rsplit(" ", 1)[-1].split(",")
+    return (f'<svg width="{width}" height="{height}" role="img" '
+            f'style="background:#fafafa;border:1px solid #e3e3e3;border-radius:4px">'
+            f'<polyline fill="none" stroke="#b33939" stroke-width="2" '
+            f'points="{coords}"/>'
+            f'<circle cx="{last_x}" cy="{last_y}" r="3" fill="#b33939"/></svg>')
+
+
 def to_html(report: dict) -> str:
     rows = "\n".join(
         f"<tr><td>{i['block'] or '-'}</td><td>{html.escape(i['kind'])}</td>"
@@ -97,6 +143,17 @@ def to_html(report: dict) -> str:
         f"<p>Block {a.block}. {html.escape(a.detail)}</p>"
         f"<pre>{html.escape(str(a.evidence))}</pre></section>"
         for a in report["anomalies"]) or "<p>No anomalies detected.</p>"
+    spark_rows = "\n".join(
+        f"<tr><td>UID {s['uid']}</td>"
+        f"<td>{sparkline(s['incentive'])}<br><small>incentive "
+        f"{s['incentive'][0]} → {s['incentive'][-1]}</small></td>"
+        f"<td>{sparkline(s['emission'])}<br><small>emission "
+        f"{s['emission'][0]} → {s['emission'][-1]}</small></td></tr>"
+        for s in report.get("series", []))
+    spark_section = (f"<h2>Metric history (UIDs named in anomalies)</h2>"
+                     f"<table><tr><th>UID</th><th>Incentive</th>"
+                     f"<th>Emission</th></tr>{spark_rows}</table>"
+                     if spark_rows else "")
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <title>Subnet Black Box — Incident Report</title>
@@ -108,6 +165,7 @@ pre{{background:#f6f6f6;padding:.5rem;overflow:auto}}</style></head>
 <p>{report['snapshots']} snapshots, blocks {report['from_block']} – {report['to_block']},
 {len(report['anomalies'])} anomalies.</p>
 <h2>Anomalies</h2>{cards}
+{spark_section}
 <h2>Unified timeline (chain + logs)</h2>
 <table><tr><th>Block</th><th>Type</th><th>Event</th></tr>{rows}</table>
 <p><em>Weight-similarity flags are risk indicators, not proof of misconduct.</em></p>

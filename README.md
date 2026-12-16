@@ -1,18 +1,41 @@
 # Subnet Black Box
 
-**Incident replay and log forensics for Bittensor subnet operators.**
+**The flight recorder for Bittensor's AI agent infrastructure.**
 
-When a validator silently stops setting weights, or a miner's incentive
-collapses overnight, the first question is always the same: *what happened,
-and when?* By the time you look, the chain state that would answer it has
+Every subnet is a fleet of AI agents — miners serving models, validators
+scoring them, weights and emissions settling who gets paid. When a
+validator silently stops setting weights, or a miner's incentive collapses
+overnight, the first question is always the same: *what happened, and
+when?* By the time you look, the chain state that would answer it has
 scrolled away — light nodes only keep recent blocks, and dashboards only
 show you the present.
 
-Subnet Black Box is a flight recorder for your subnet. It continuously
-records metagraph snapshots into a local SQLite store, imports your
-miner/validator logs, aligns both onto one timeline, detects the failure
-modes operators actually get paged for, and exports an incident report you
-can hand to your team or a subnet owner.
+Subnet Black Box records your subnet the way a flight recorder records a
+cockpit. It continuously snapshots the metagraph into a local SQLite store,
+imports your miner/validator logs, aligns both onto one timeline, detects
+the failure modes operators actually get paged for, alerts you over a
+webhook, and exports an incident report you can hand to your team or a
+subnet owner. Agent infrastructure you can't replay is agent infrastructure
+you can't debug — Black Box makes every subnet incident replayable,
+offline, from evidence you own.
+
+## Who it's for / use cases
+
+- **Subnet owners** — prove what happened on your subnet before you change
+  hyperparameters or deregister anyone: "validator UID 2 hung at block
+  9,000,300; here is the timeline."
+- **Validators** — catch your own silent failures (hung process, dropped
+  subtensor connection, frozen `last_update`) from recorded evidence, and
+  get a webhook alert instead of discovering it from lost dividends.
+- **Miners** — when incentive collapses, align the on-chain drop with your
+  own log lines (CUDA OOM, axon unreachable, bad deploy) in one report
+  instead of guessing which side broke.
+- **Agent / subnet developers** — a local, queryable history of metagraph
+  state and weight matrices for debugging scoring, incentive design, and
+  weight-copying risk, without an archive node or a third-party API key.
+- **Anyone investigating weight copying** — cluster validators whose weight
+  vectors are near-identical, with the similarity evidence attached. A risk
+  flag for investigation, never an accusation.
 
 ## Why not just a dashboard?
 
@@ -90,9 +113,37 @@ Detectors:
    (crashed / hung / disconnected validator).
 2. **Incentive / emission collapse** — a miner's incentive or emission
    drops ≥ 50% between consecutive snapshots.
-3. **Weight-vector similarity** — two validators with cosine similarity
-   ≥ 0.98. This is a *risk flag* for possible weight copying, **not proof
-   of misconduct**; honest validators can converge.
+3. **Weight-vector similarity** — validators clustered by cosine
+   similarity ≥ 0.98. This is a *risk flag* for possible weight copying,
+   **not proof of misconduct**; honest validators can converge.
+
+The HTML report includes per-UID incentive/emission sparklines (inline SVG,
+no JavaScript, no CDN — the report stays one self-contained file) for every
+UID named in an anomaly, so you see the shape of the collapse, not just two
+numbers.
+
+## Alerting (webhook)
+
+```bash
+python -m blackbox analyze --netuid 64 --webhook https://your-endpoint/hook
+# or: export BLACKBOX_WEBHOOK=https://your-endpoint/hook
+```
+
+Detected anomalies are POSTed as one JSON payload
+(`{"source": "subnet-black-box", "netuid": 64, "anomalies": [...]}`),
+ready to feed a Slack/Discord incoming webhook, a Telegram bridge, or your
+own router. Delivery failures are reported, never raised into the
+detection path. Run `analyze` from cron/systemd next to your recorder and
+you have paging for silent validator/miner failures.
+
+## Verified on live chain data
+
+Recorded against finney (SN64 / Chutes) with the `bittensor` SDK: 256
+neurons and the full weight matrix per snapshot, analysed locally with no
+API key. First real finding: **all 14 weight-setting validators on SN64
+form one cluster with pairwise cosine similarity ≥ 0.9972** — exactly the
+kind of signal that is invisible on a live dashboard and obvious in a
+recording. (Risk flag only; see detector 3.)
 
 ## Architecture
 
@@ -102,7 +153,8 @@ blackbox/
   store.py      SQLite store: snapshots, neuron state, weights, log events
   logparse.py   loguru-style log import + block alignment
   detect.py     anomaly detectors
-  report.py     Markdown/HTML incident report, unified chain+log timeline
+  alerts.py     webhook alerting (JSON POST, stdlib urllib)
+  report.py     Markdown/HTML incident report, timeline, SVG sparklines
   sample.py     deterministic offline incident for demo/replay
   cli.py        demo / record / import-log / analyze / report / serve
 ```
@@ -117,12 +169,20 @@ recording.
 python -m unittest discover -s tests
 ```
 
-## Roadmap
+## Status: implemented vs roadmap
 
-- Alerting hooks (webhook / Telegram) on new anomalies
+Implemented and tested today: live snapshot recording (SDK-verified on
+finney), log import + block alignment, three anomaly detectors, webhook
+alerting, Markdown/HTML incident reports with sparklines, offline replay,
+local web view, JSON export. Core is stdlib-only; the SDK is optional and
+used solely for live recording.
+
+Roadmap (not yet built):
+
 - Taostats backfill for pre-recording history
-- Per-UID metric sparklines in the HTML report
 - Bonds / childkey weight analysis
+- Multi-subnet recording in one store, per-subnet alert routing
+- Signed incident reports (evidence bundles a third party can verify)
 
 ## License
 

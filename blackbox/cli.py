@@ -15,6 +15,7 @@ import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
+from .alerts import resolve_url, send_alerts
 from .detect import detect
 from .logparse import parse_log_file
 from .report import build_report, to_html, to_markdown
@@ -25,6 +26,15 @@ DEFAULT_DB = "blackbox.db"
 
 def _open(args) -> Store:
     return Store(args.db)
+
+
+def _maybe_alert(args, anomalies, netuid) -> None:
+    url = resolve_url(getattr(args, "webhook", None))
+    if not url:
+        return
+    ok, msg = send_alerts(url, anomalies, netuid)
+    print(f"Webhook alert {'sent' if ok else 'FAILED'}: {msg} ({url})",
+          file=sys.stdout if ok else sys.stderr)
 
 
 def cmd_demo(args) -> int:
@@ -44,6 +54,7 @@ def cmd_demo(args) -> int:
     html_out = out.with_suffix(".html")
     html_out.write_text(to_html(report), encoding="utf-8")
     print(f"Reports written: {out} , {html_out}")
+    _maybe_alert(args, report["anomalies"], NETUID)
     store.close()
     return 0
 
@@ -78,6 +89,7 @@ def cmd_analyze(args) -> int:
         print("No anomalies detected.")
     for a in anomalies:
         print(f"[{a.kind}] block {a.block} uid {a.uid}: {a.title}\n    {a.detail}")
+    _maybe_alert(args, anomalies, args.netuid)
     store.close()
     return 0
 
@@ -135,6 +147,9 @@ def main(argv: list[str] | None = None) -> int:
     d = sub.add_parser("demo", help="offline incident replay + report")
     d.add_argument("--out", default="incident-report.md")
     d.add_argument("--keep", action="store_true", help="keep existing db")
+    d.add_argument("--webhook", default=None,
+                   help="POST anomalies as JSON to this URL "
+                        "(or set $BLACKBOX_WEBHOOK)")
     d.set_defaults(fn=cmd_demo)
 
     r = sub.add_parser("record", help="record live metagraph snapshots")
@@ -151,6 +166,9 @@ def main(argv: list[str] | None = None) -> int:
 
     a = sub.add_parser("analyze", help="detect anomalies in recorded data")
     a.add_argument("--netuid", type=int, default=None)
+    a.add_argument("--webhook", default=None,
+                   help="POST anomalies as JSON to this URL "
+                        "(or set $BLACKBOX_WEBHOOK)")
     a.set_defaults(fn=cmd_analyze)
 
     rp = sub.add_parser("report", help="export incident report")
