@@ -1,0 +1,4 @@
+2026-12-16 10:58:11.102 | INFO     | validator:forward:88 - Set weights on chain at block: 9000300
+2026-12-16 11:19:40.551 | WARNING  | validator:forward:91 - Subtensor connection timeout, retrying (1/5)
+2026-12-16 11:21:02.870 | ERROR    | validator:forward:91 - Subtensor connection timeout, retrying (5/5)
+2026-12-16 11:21:03.004 | ERROR    | validator:run:140 - Unhandled exception in main loop, process exiting

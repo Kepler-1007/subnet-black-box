@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "subnet-black-box"
+version = "0.1.0"
+description = "Incident replay and log forensics for Bittensor subnet operators"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+
+[project.optional-dependencies]
+chain = ["bittensor>=11"]
+
+[project.scripts]
+blackbox = "blackbox.cli:main"
+
+[tool.setuptools]
+packages = ["blackbox"]
